@@ -6,6 +6,7 @@ mojibake, and only a test can tell the difference.
 """
 
 from io import BytesIO
+from pathlib import Path
 
 import translator
 
@@ -114,4 +115,34 @@ def test_epub_source_preview_uses_the_translation_reader_and_cleans_up(tmp_path,
     assert '=== Chapter 2 ===' in payload['preview']
     assert 'Chapter two.' in payload['preview']
     assert payload['source_chars'] == len(payload['preview'])
+    assert payload['source_words'] == len(payload['preview'].split())
     assert list(upload_folder.iterdir()) == []
+
+
+def test_bounded_source_preview_counts_the_whole_book(tmp_path, monkeypatch):
+    monkeypatch.setattr(translator, 'UPLOAD_FOLDER', str(tmp_path))
+    chapter = 'One word. ' * 10_000 + 'Last 🚉 stop.'
+    book = translator.build_epub_from_chapters([chapter], title='Long book', author='Author')
+    text = f'=== Chapter 1 ===\n\n{chapter}'
+
+    response = translator.app.test_client().post(
+        '/source-preview', data={'file': (BytesIO(book), 'long.epub')},
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload['truncated'] is True
+    assert payload['preview'] == text[:100_000]
+    assert payload['source_chars'] == len(text)
+    assert payload['source_words'] == len(text.split())
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_original_length_uses_source_counts_instead_of_the_preview_notice():
+    index = (Path(translator.__file__).parent / 'static' / 'index.html').read_text(encoding='utf-8')
+
+    assert "updatePanelMeta('originalText', data)" in index
+    assert 'countSource(t.original_text)' in index
+    assert 'source?.source_chars' in index
+    assert 'source?.source_words' in index
+    assert 'readAsText(file.slice(0, SOURCE_PREVIEW_LIMIT))' not in index

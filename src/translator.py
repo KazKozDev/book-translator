@@ -5290,6 +5290,7 @@ def source_preview():
             'preview': text[:preview_limit],
             'truncated': len(text) > preview_limit,
             'source_chars': len(text),
+            'source_words': sum(1 for _ in re.finditer(r'\S+', text)),
             'source_format': source_format,
             'title': title,
             'author': author,

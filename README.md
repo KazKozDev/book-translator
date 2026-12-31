@@ -99,6 +99,7 @@ Mr. Darcy   => мистер Дарси | inflectable
 
 **Books in, books out**
 - In: TXT, EPUB, PDF, DOCX. Out: TXT, PDF, EPUB
+- The preview shows the first 100,000 characters. **Length → Original** counts characters and words in the full book
 - PDF is read as text: running heads and page numbers removed, chapters from bookmarks or headings. Layout and images are not kept; scanned PDFs need OCR first
 - DOCX keeps Heading 1 sections as chapters
 
