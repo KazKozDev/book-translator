@@ -67,11 +67,11 @@ Upload → Prepare → Start → Continue → Review → Download
     </td>
     <td width="33%" valign="top">
       <h3>2. Start</h3>
-      Translates in chunks with genre, glossary rules, and the previous paragraph as context. Finished sections appear while the rest keeps running.
+      Uses the translation model selected in Settings, even after opening an older job. Translates in chunks with genre, glossary rules, and the previous paragraph as context. Finished sections appear while the rest keeps running.
     </td>
     <td width="33%" valign="top">
       <h3>3. Continue</h3>
-      A refinement model proposes small edits. A separate verifier checks each one against the source before it touches the text.
+      A refinement model proposes small edits. A separate verifier checks each one against the source before it touches the text. Automatic refinement reuses cached edits only when the draft chunk also matches.
     </td>
   </tr>
 </table>

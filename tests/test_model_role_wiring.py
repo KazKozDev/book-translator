@@ -112,6 +112,16 @@ def test_translation_default_matches_settings_when_no_preference_is_saved():
     assert "window.addEventListener('storage'," in main_page
 
 
+def test_start_uses_the_settings_model_after_opening_an_old_job():
+    """A restored job can leave its own model in the hidden selector."""
+    main_page = (
+        Path(__file__).resolve().parents[1] / 'src' / 'static' / 'index.html'
+    ).read_text(encoding='utf-8')
+    submit = main_page.split('async function handleSubmit(e)', 1)[1]
+    before_model, sent, _ = submit.partition("formData.append('model',")
+    assert sent and 'syncModelsFromSettings();' in before_model
+
+
 def test_continue_button_guards_against_stale_restore_after_start():
     """Home must not let a late restore re-disable CONTINUE after Stage 1.
 
