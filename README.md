@@ -11,10 +11,7 @@
 </p>
 
 <p align="center">
-  <video src="https://github.com/user-attachments/assets/eae8eae5-6ca9-4b2c-8f67-cf7a39848794" controls muted playsinline width="820">
-    Your browser does not support inline video.
-    <a href="https://www.youtube.com/watch?v=-lMNAKOp1Kc" target="_blank" rel="noopener noreferrer">Watch on YouTube</a>
-  </video>
+  <img src="assets/tolmach-garden.gif" width="820" alt="Tolmach translates The Paper Garden, keeps character names consistent, and shows the draft and refined translation side by side.">
 </p>
 
 ## Get started in one command
