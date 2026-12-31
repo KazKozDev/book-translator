@@ -25,14 +25,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.10 is the floor the launcher enforces and the README promises, so it
-        # is tested rather than assumed. The floor is set by gliner, which ships
-        # no 3.9 wheels — an older interpreter cannot install requirements.txt at
-        # all. Every OS gets the current version, because the bugs that reach
-        # users are path and encoding bugs.
+        # Test the minimum Python version and all supported platforms.
         include:
           - os: ubuntu-latest
-            python-version: "3.10"
+            python-version: "3.11"
           - os: ubuntu-latest
             python-version: "3.12"
           - os: macos-latest

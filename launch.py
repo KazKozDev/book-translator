@@ -16,6 +16,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -67,6 +68,19 @@ def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, check=False, text=True, **kwargs)
 
 
+def reuse_comet_archive(requirements: str, metadata: str) -> str:
+    try:
+        origin = json.loads(metadata)
+        digest = origin["archive_info"]["hashes"]["sha256"]
+        url = origin["url"]
+    except (ValueError, KeyError, TypeError):
+        return requirements
+    pin = f"unbabel-comet @ {url}#sha256={digest}"
+    if pin not in requirements.splitlines():
+        return requirements
+    return requirements.replace(pin, "unbabel-comet==2.3.1")
+
+
 def ensure_venv() -> None:
     log("▸", "Virtual environment")
     if not PYTHON.exists():
@@ -75,12 +89,28 @@ def ensure_venv() -> None:
             fail("Could not create the virtual environment.")
         log("✓", "Created")
     else:
+        check = run([str(PYTHON), "-c", "import sys; sys.exit(sys.version_info < (3, 11))"])
+        if check.returncode:
+            fail("The existing venv needs Python 3.11+. Rename the venv folder and relaunch.")
         log("✓", "Present")
 
     log("▸", "Dependencies")
-    # This is a cheap no-op when pins are already met, and it guarantees a
-    # cloned checkout sees changes in requirements.txt on its next launch.
-    result = run([str(PYTHON), "-m", "pip", "install", "-r", "requirements.txt"], cwd=PROJECT_DIR)
+    # pip re-fetches direct URLs even when already installed. Use a version
+    # pin on subsequent offline launches only for the exact verified archive.
+    probe = run([str(PYTHON), "-c", (
+        "import importlib.metadata as m\n"
+        "try: dist = m.distribution('unbabel-comet')\n"
+        "except m.PackageNotFoundError: raise SystemExit\n"
+        "print(dist.read_text('direct_url.json') or '{}')"
+    )], capture_output=True)
+    requirements = (PROJECT_DIR / "requirements.txt").read_text(encoding="utf-8")
+    resolved = reuse_comet_archive(requirements, probe.stdout)
+    with tempfile.TemporaryDirectory() as directory:
+        path = PROJECT_DIR / "requirements.txt"
+        if resolved != requirements:
+            path = Path(directory) / "requirements.txt"
+            path.write_text(resolved, encoding="utf-8")
+        result = run([str(PYTHON), "-m", "pip", "install", "-r", str(path)], cwd=PROJECT_DIR)
     if result.returncode:
         fail("Could not install Python dependencies. See the pip output above.")
     log("✓", "Virtual environment activated for Book Translator")
@@ -332,11 +362,9 @@ def start_translator() -> None:
 
 
 def main() -> None:
-    # 3.10, not 3.9: gliner==0.2.28 declares Requires-Python >=3.10, so on 3.9
-    # the pip step below fails at resolution with a message about wheels rather
-    # than about the interpreter. Better to say so before the venv is built.
-    if sys.version_info < (3, 10):
-        fail("Python 3.10 or later is required.")
+    # Transformers 5.25+ requires Python 3.11 or newer.
+    if sys.version_info < (3, 11):
+        fail("Python 3.11 or later is required.")
     os.chdir(PROJECT_DIR)
     # The logo first, then where and when this is running, then the checks —
     # the order the shell launcher had before this file replaced it.

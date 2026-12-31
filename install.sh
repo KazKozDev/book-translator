@@ -31,7 +31,7 @@ command -v curl >/dev/null 2>&1 || fail "curl is required."
 command -v tar >/dev/null 2>&1 || fail "tar is required."
 
 python_is_supported() {
-    "$1" -c 'import sys; raise SystemExit(sys.version_info < (3, 10))' >/dev/null 2>&1
+    "$1" -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' >/dev/null 2>&1
 }
 
 find_python() {
@@ -40,7 +40,7 @@ find_python() {
         [ -n "$explicit_python" ] ||
             fail "TOLMACH_PYTHON does not name an executable interpreter."
         python_is_supported "$explicit_python" ||
-            fail "TOLMACH_PYTHON must point to Python 3.10 or later."
+            fail "TOLMACH_PYTHON must point to Python 3.11 or later."
         printf '%s\n' "$explicit_python"
         return
     fi

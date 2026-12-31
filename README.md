@@ -16,7 +16,7 @@
 
 ## What you need
 
-Install **Python 3.10+** first. The launcher offers to install **Ollama** and download missing models. Allow enough disk space and memory for local models.
+Install **Python 3.11+** first. The launcher offers to install **Ollama** and download missing models. Allow enough disk space and memory for local models.
 
 - **Suggested downloads** — `translategemma:12b` for translation and `qwen3:32b` for the other roles.
 - **Author's setup** — `translategemma:27b` for translation, `gemma4:31b-cloud` for glossary and refinement, `mistral-large-4:cloud` for verification and judging.
@@ -209,7 +209,7 @@ Tests need no Ollama, models, or network.
 <p align="center">
   <a href="https://github.com/KazKozDev/book-translator/blob/main/LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg"></a>
   <a href="https://github.com/KazKozDev/book-translator/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/KazKozDev/book-translator/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://www.python.org/"><img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?logo=python&amp;logoColor=white"></a>
+  <a href="https://www.python.org/"><img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB.svg?logo=python&amp;logoColor=white"></a>
 </p>
 
 <p align="center">

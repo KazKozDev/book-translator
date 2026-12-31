@@ -159,3 +159,13 @@ def test_start_translator_reports_ready_while_its_child_runs(monkeypatch):
     assert server.waited
     assert len(opened) == 1
     assert opened[0].startswith(f'http://127.0.0.1:{launch.PORT}/?launched=')
+
+
+def test_offline_comet_reuse_requires_matching_archive():
+    url = "https://example.org/comet.zip"
+    pin = f"unbabel-comet @ {url}#sha256=abc"
+    requirements = f"other==1\n{pin}\n"
+    metadata = json.dumps({"url": url, "archive_info": {"hashes": {"sha256": "abc"}}})
+    assert launch.reuse_comet_archive(requirements, metadata) == "other==1\nunbabel-comet==2.3.1\n"
+    for unknown in ("", "{}", metadata.replace("abc", "def"), metadata.replace("comet", "other")):
+        assert launch.reuse_comet_archive(requirements, unknown) == requirements
