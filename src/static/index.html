@@ -3686,7 +3686,7 @@
 
         // Fades placeholder/status text (e.g. "No content yet", "Loading…") so it
         // reads as quieter than real translated content once that arrives.
-        function updatePanelMeta(panelId) {
+        function updatePanelMeta(panelId, source = null) {
             const metaIds = {
                 originalText: 'originalMeta',
                 machineTranslation: 'machineMeta',
@@ -3694,9 +3694,9 @@
             };
             const panel = document.getElementById(panelId);
             const text = panel.textContent;
-            const isPlaceholder = !text || text === 'No content yet' || text.startsWith('Loading')
+            const isPlaceholder = !text || (!source && (text === 'No content yet' || text.startsWith('Loading')
                 || text.startsWith('Draft batches') || text.startsWith('Refined batches')
-                || text.startsWith('Could not') || text.includes('EPUB loaded —');
+                || text.startsWith('Could not') || text.includes('EPUB loaded —')));
             panel.classList.toggle('is-placeholder', isPlaceholder);
 
             const meta = document.getElementById(metaIds[panelId]);
@@ -3706,8 +3706,11 @@
                 meta.textContent = '— chr · — w';
                 return;
             }
-            const words = text.trim().split(/\s+/).filter(Boolean).length;
-            meta.textContent = `${text.length.toLocaleString()} chr · ${words.toLocaleString()} w`;
+            // The Original panel can contain both a partial book and a UI notice.
+            const chars = source?.source_chars ?? text.length;
+            const words = source?.source_words
+                ?? (source?.truncated ? null : text.trim().split(/\s+/).filter(Boolean).length);
+            meta.textContent = `${chars.toLocaleString()} chr · ${words?.toLocaleString() ?? '—'} w`;
         }
 
         // One book per log file. Loading a document rolls the log over, so the
@@ -3771,11 +3774,60 @@
             showSourcePreview(file);
         }
 
+        // Count Unicode code points and whitespace-delimited words just as
+        // /source-preview does. A saved translation already has the full text.
+        function countSource(text, data = { source_chars: 0, source_words: 0 }) {
+            for (const ch of text) {
+                if (data.source_chars < SOURCE_PREVIEW_LIMIT && data.preview !== undefined) data.preview += ch;
+                data.source_chars++;
+                const word = !/[\p{White_Space}\x1c-\x1f]/u.test(ch);
+                if (word && !data.inWord) data.source_words++;
+                data.inWord = word;
+            }
+            return data;
+        }
+
+        // Keep TXT local. Decode in blocks so a word or UTF-8 character can
+        // cross a read boundary, and only the preview stays in memory.
+        async function textSourcePreview(file, token, encoding = 'utf-8') {
+            const decoder = new TextDecoder(encoding, { fatal: true });
+            const data = { preview: '', source_chars: 0, source_words: 0 };
+            for (let start = 0; start < file.size; start += SOURCE_PREVIEW_LIMIT) {
+                const end = start + SOURCE_PREVIEW_LIMIT;
+                const bytes = await file.slice(start, end).arrayBuffer();
+                if (token !== sourcePreviewToken || file !== selectedFile) return;
+                let block;
+                try {
+                    block = decoder.decode(bytes, { stream: end < file.size });
+                } catch (error) {
+                    if (encoding !== 'utf-8' || !(error instanceof TypeError)) throw error;
+                    // Match decode_text_file's first single-byte choice.
+                    const lang = document.getElementById('sourceLanguage').value;
+                    const cyrillic = ['ru', 'uk', 'be', 'bg', 'sr', 'mk', 'kk'].includes(lang);
+                    const fallback = cyrillic ? 'windows-1251' : lang === 'tr' ? 'windows-1254' : 'windows-1252';
+                    return textSourcePreview(file, token, fallback);
+                }
+                countSource(block, data);
+            }
+            data.truncated = data.source_chars > SOURCE_PREVIEW_LIMIT;
+            return data;
+        }
+
         // Shared by a fresh pick and by the document restored on load, so a
         // book that survived a page load looks exactly like one just chosen.
         async function showSourcePreview(file) {
             const originalPanel = document.getElementById('originalText');
             const previewToken = ++sourcePreviewToken;
+            const display = data => {
+                originalPanel.textContent = data.truncated
+                    ? `${data.preview}\n\n[Showing the first ${SOURCE_PREVIEW_LIMIT.toLocaleString()} characters. The full book will be translated.]`
+                    : data.preview;
+                updatePanelMeta('originalText', data);
+                // Start may already be running while a large file is being counted.
+                if (!translationStartTime) {
+                    document.getElementById('deckStatus').textContent = `${file.name} ready · Press START to translate`;
+                }
+            };
 
             if (needsServerSidePreview(file)) {
                 const format = file.name.toLowerCase().endsWith('.pdf')
@@ -3805,9 +3857,6 @@
                     }
                     if (previewToken !== sourcePreviewToken || file !== selectedFile) return;
 
-                    originalPanel.textContent = data.truncated
-                        ? `${data.preview}\n\n[Showing the first ${SOURCE_PREVIEW_LIMIT.toLocaleString()} characters. The full book will be translated.]`
-                        : data.preview;
                     // The file's own metadata, not its name: a frontier model
                     // asked to research a character's lore has to be told which
                     // work this is, and a filename stem guesses at the title
@@ -3816,8 +3865,7 @@
                         title: (data.title || '').trim(),
                         author: (data.author || '').trim(),
                     };
-                    updatePanelMeta('originalText');
-                    document.getElementById('deckStatus').textContent = `${file.name} ready · Press START to translate`;
+                    display(data);
                 } catch (error) {
                     if (previewToken !== sourcePreviewToken || file !== selectedFile) return;
                     originalPanel.textContent = error.unreadable
@@ -3831,28 +3879,19 @@
             originalPanel.textContent = 'Loading source preview…';
             updatePanelMeta('originalText');
 
-            // Show the selected text immediately, while keeping exceptionally
-            // large books bounded in the DOM. The full file is still uploaded.
-            const reader = new FileReader();
-            reader.onload = (event) => {
+            try {
+                const data = await textSourcePreview(file, previewToken);
                 if (previewToken !== sourcePreviewToken || file !== selectedFile) return;
-                const preview = event.target.result;
-                originalPanel.textContent = file.size > SOURCE_PREVIEW_LIMIT
-                    ? `${preview}\n\n[Showing the first ${SOURCE_PREVIEW_LIMIT.toLocaleString()} characters. The full book will be translated.]`
-                    : preview;
-                updatePanelMeta('originalText');
-                document.getElementById('deckStatus').textContent = `${file.name} ready · Press START to translate`;
-            };
-            reader.onerror = () => {
+                display(data);
+            } catch (error) {
                 if (previewToken !== sourcePreviewToken || file !== selectedFile) return;
                 originalPanel.textContent = 'Could not display the source preview. The file can still be translated.';
                 updatePanelMeta('originalText');
-            };
-            reader.readAsText(file.slice(0, SOURCE_PREVIEW_LIMIT));
+            }
         }
 
         // EPUB is a zip, PDF is its own binary container, and DOCX is also a
-        // zip — none can be read by FileReader as book text. All three go to
+        // zip — none can be decoded directly as book text. All three go to
         // /source-preview, which is the same reader Start uses.
         function needsServerSidePreview(file) {
             const name = file.name.toLowerCase();
@@ -4814,7 +4853,7 @@
                 document.getElementById('originalText').textContent = t.original_text || 'No content yet';
                 document.getElementById('machineTranslation').textContent = t.machine_translation || 'No content yet';
                 document.getElementById('literaryRefinement').textContent = t.translated_text || 'No content yet';
-                updatePanelMeta('originalText');
+                updatePanelMeta('originalText', t.original_text && countSource(t.original_text));
                 updatePanelMeta('machineTranslation');
                 updatePanelMeta('literaryRefinement');
 
