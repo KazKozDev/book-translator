@@ -405,6 +405,68 @@ def test_the_source_word_check_does_not_apply_to_other_categories():
     assert len(errors) == 1
 
 
+@pytest.mark.parametrize('apply_fixes', [True, False])
+def test_repetition_guard_checks_the_occurrence_the_edit_will_touch(monkeypatch, apply_fixes):
+    notice = 'Platform one. The last train leaves the station just before the sun rises.'
+    draft = notice + ' Platform one.'
+    first = {'span': notice, 'type': 'mistranslation', 'severity': 'critical',
+             'replacement': 'The sign listed the departure times.'}
+    second = {'span': 'Platform one.', 'type': 'omission', 'severity': 'major',
+              'replacement': notice}
+    _script_model_calls(monkeypatch, [json.dumps([second, first]), 'A', 'B'])
+
+    text, warning, details = BookTranslator(model_name='reviewer:12b').stage2_reflection_improvement(
+        original_text='A station notice.', draft_translation=draft,
+        source_lang='english', target_lang='english', apply_fixes=apply_fixes,
+    )
+
+    assert warning is None
+    if apply_fixes:
+        assert text == first['replacement'] + ' ' + notice
+        assert details['applied_issues'] == [first, {**second, 'requires_prior_edits': True}]
+        assert details['dropped_by_guard'] == {}
+    else:
+        # Applied on its own, the second suggestion would repeat the notice.
+        assert text == draft
+        assert details['issues'] == [first]
+        assert details['dropped_by_guard'] == {'repeats the draft': 1}
+
+
+def test_repetition_guard_still_rejects_text_after_the_free_occurrence():
+    tail = 'The morning sun was already high over the station roof.'
+    draft = f'Sign: Wait here. Wait here. {tail}'
+    first = {'span': 'Sign: Wait here.', 'type': 'terminology',
+             'severity': 'major', 'replacement': 'Platform sign.'}
+    second = {'span': 'Wait here.', 'type': 'omission',
+              'severity': 'major', 'replacement': 'Wait here. ' + tail}
+    dropped = {}
+
+    errors = BookTranslator.validate_estimate_spans([first, second], draft, dropped=dropped)
+
+    assert errors == [first]
+    assert dropped == {'repeats the draft': 1}
+
+
+def test_a_suggestion_that_will_not_be_applied_does_not_claim_a_span():
+    line = 'The last train leaves the station just before the sun rises.'
+    draft = f'The sign read: {line} {line}'
+    suggestion = {'span': f'The sign read: {line}', 'type': 'style',
+                  'severity': 'major', 'replacement': 'The sign listed the departure times.'}
+    edit = {'span': line, 'type': 'omission', 'severity': 'major',
+            'replacement': line + ' Please be ready.'}
+
+    assert BookTranslator.validate_estimate_spans([suggestion, edit], draft) == [suggestion]
+
+
+def test_severity_does_not_change_which_proposal_for_the_same_span_wins():
+    first = {'span': 'the lighthouse', 'type': 'style',
+             'severity': 'minor', 'replacement': 'a lighthouse'}
+    second = {'span': 'the lighthouse', 'type': 'terminology',
+              'severity': 'major', 'replacement': 'North Tower'}
+
+    assert BookTranslator.validate_estimate_spans([first, second], 'We passed the lighthouse.') == [first]
+
+
 def test_a_replacement_that_restates_the_text_after_its_span_is_dropped():
     """The second shape the review pass produces, and the one a reader sees as
     a repeated paragraph.

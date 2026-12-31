@@ -93,6 +93,7 @@ Mr. Darcy   => мистер Дарси | inflectable
 **Safe edits, full control**
 - Only small, located edits, each verified against the source. Edits that leak source text or delete passages are rejected
 - Review desk: source, draft, and editable final text side by side, with a *Needs review* filter and 2–3 alternatives on any passage
+- Fixes that would repeat text on their own stay visible in Review without a separate *Apply* button
 - Refinement mode: *auto-apply*, *suggest only*, or *skip*
 - **Pause** at the next chunk boundary to free the GPU, **Resume** after a restart, reopen any job from the Archive
 - Quality checks flag missing text, changed numbers, glossary violations, and repetition. They report, never rewrite
