@@ -2,19 +2,26 @@
 
 <p align="center">
   <b>Translate a whole novel on your own computer.</b><br>
-  Open-source AI book translator powered by Ollama, with local models or Ollama Cloud.<br>
-  Consistent names. Verified edits. Your text stays under your control.
+  Tolmach builds a glossary, translates chapter by chapter, and checks proposed edits against the original.<br>
+  Run locally with Ollama or use Ollama Cloud.
 </p>
 
 <p align="center">
-  EPUB · PDF · DOCX · TXT &nbsp;→&nbsp; a finished book in your language, ready to read.
+  EPUB · PDF · DOCX · TXT &nbsp;→&nbsp; TXT · PDF · EPUB
 </p>
 
 <p align="center">
   <img src="assets/tolmach-garden.gif" width="820" alt="Tolmach translates The Paper Garden, keeps character names consistent, and shows the draft and refined translation side by side.">
 </p>
 
-## Get started in one command
+## What you need
+
+Install **Python 3.10+** first. The launcher offers to install **Ollama** and download missing models. Allow enough disk space and memory for local models.
+
+- **Suggested downloads** — `translategemma:12b` for translation and `qwen3:32b` for the other roles.
+- **Author's setup** — `translategemma:27b` for translation, `gemma4:31b-cloud` for glossary and refinement, `mistral-large-4:cloud` for verification and judging.
+
+## Get started
 
 ```bash
 # macOS / Linux
@@ -28,7 +35,7 @@ cd book-translator
 py -3 launch.py
 ```
 
-No Git? Download the ZIP, unpack it, and double-click the launcher for your system: `Launch Book-Translator.command` on macOS, `Launch Book-Translator.bat` on Windows, `Launch Book-Translator.sh` on Linux. Python 3.10+ has to be installed.
+No Git? Unpack the ZIP and run `Launch Book-Translator.command` (macOS), `Launch Book-Translator.bat` (Windows), or `bash "Launch Book-Translator.sh"` (Linux).
 
 <p align="center">
   <a href="https://github.com/KazKozDev/book-translator/archive/refs/heads/main.zip"><img src="assets/badges/macos.png" alt="Download ZIP for macOS" height="36"></a>
@@ -36,19 +43,19 @@ No Git? Download the ZIP, unpack it, and double-click the launcher for your syst
   <a href="https://github.com/KazKozDev/book-translator/archive/refs/heads/main.zip"><img src="assets/badges/linux.png" alt="Download ZIP for Linux" height="36"></a>
 </p>
 
-The launcher creates a virtual environment, installs dependencies, checks Ollama and models, starts Tolmach at `http://localhost:5001`, and opens your browser. Then pick a model per role in **Settings** and follow the numbered buttons.
+The launcher installs dependencies in a virtual environment and opens `http://localhost:5001`. Choose models in **Settings**, then upload a book and select **Prepare** to see your first glossary.
 
 ## Chat translators break books
 
-Paste a chapter into a chatbot and you get a decent page. Do it for 400 pages and the problems show up:
+Across hundreds of pages, small inconsistencies add up.
 
 | Without Tolmach | With Tolmach |
 |---|---|
-| The hero's name changes between chapters | A glossary built from the whole book locks every name, place, and term |
-| "Improve this" passes rewrite good wording | Only small, located edits — each checked against the source |
-| Untranslated passages slip through | Source-language leftovers are detected and patched |
+| The hero's name changes between chapters | One glossary guides every chapter |
+| A rewrite changes good wording | Review individual edits against the source |
+| Untranslated passages slip through | Tolmach flags source-language leftovers |
 | You paste chunks, then reassemble by hand | Upload the book, download the book |
-| Your manuscript goes to someone else's server | Runs on your computer with local Ollama models; cloud models only if you choose them |
+| Your manuscript goes to a cloud service | Choose local models for every role |
 
 ## How the AI book translator works
 
@@ -60,7 +67,7 @@ Upload → Prepare → Start → Continue → Review → Download
   <tr>
     <td width="33%" valign="top">
       <h3>1. Prepare</h3>
-      Scans the entire book and proposes a glossary of characters, places, organisations, and terms. You approve it before anything is translated.
+      Tolmach scans the book for names, places, organisations, and terms. Review the proposed glossary before translation.
     </td>
     <td width="33%" valign="top">
       <h3>2. Start</h3>
@@ -68,45 +75,43 @@ Upload → Prepare → Start → Continue → Review → Download
     </td>
     <td width="33%" valign="top">
       <h3>3. Continue</h3>
-      A refinement model proposes small edits. A separate verifier checks each one against the source before it touches the text.
+      The refinement model proposes small edits. In auto-apply mode, the verifier checks them against the source.
     </td>
   </tr>
 </table>
 
-Then open the **Review desk**: source, first draft, and editable final text side by side. Export to **TXT, PDF, or EPUB**.
+Compare the source, draft, and editable translation in the **Review desk**. Export as **TXT, PDF, or EPUB**.
 
-## Features
+## Working with a book
 
-**Glossary that stays consistent**
-- Built from the full book, with `exact`, `inflectable`, and `preferred` rules and `{notes}` the translator obeys
-- **Shared glossary** carries approved entries across chapters of one novel
-- **Copy frontier prompt** has an external model research the lore and write notes only where it is certain. Read them first: a wrong note is one the translator will obey
+**Glossary rules**
+- Choose `exact`, `inflectable`, or `preferred` per term. Add `{notes}` for context.
+- Reuse approved entries across chapters with **Shared glossary**.
+- **Copy frontier prompt** copies a prompt for an external model. Check its notes before importing them.
 
 ```text
 Netherfield => Незерфилд | exact
 Mr. Darcy   => мистер Дарси | inflectable
 ```
 
-**Safe edits, full control**
-- Only small, located edits, each verified against the source. Edits that leak source text or delete passages are rejected
-- Review desk: source, draft, and editable final text side by side, with a *Needs review* filter and 2–3 alternatives on any passage
-- Refinement mode: *auto-apply*, *suggest only*, or *skip*
-- **Pause** at the next chunk boundary to free the GPU, **Resume** after a restart, reopen any job from the Archive
-- Quality checks flag missing text, changed numbers, glossary violations, and repetition. They report, never rewrite
+**Review and resume**
+- Auto-apply edits, review suggestions, or skip refinement.
+- Filter by *Needs review* or request alternative translations.
+- **Pause** between chunks. **Resume** from the Archive after a restart.
+- Quality checks flag omissions, changed numbers, glossary violations, and repetition without rewriting text.
 
-**Books in, books out**
-- In: TXT, EPUB, PDF, DOCX. Out: TXT, PDF, EPUB
-- PDF is read as text: running heads and page numbers removed, chapters from bookmarks or headings. Layout and images are not kept; scanned PDFs need OCR first
-- DOCX keeps Heading 1 sections as chapters
+**Import details**
+- PDF import extracts text, removes running headers and page numbers, and detects chapters from bookmarks or headings. Layout and images are lost. Scans need OCR first.
+- DOCX import uses Heading 1 for chapters.
 
-**Private by design**
-- The app, glossary, and job data run on `localhost` with SQLite
-- **Local models** keep the book on your computer. **Ollama Cloud models** (the `-cloud` ones) send text to Ollama's servers, so use local models for sensitive manuscripts
-- Optional cloud glossary verification sends only the glossary and language pair, never the book
+**Privacy**
+- Tolmach stores jobs and glossaries locally in SQLite.
+- Ollama Cloud sends text to Ollama’s servers. For sensitive books, use local models for every role.
+- Optional cloud glossary verification shares the glossary and language pair with the selected provider. Leave it off to keep glossary entries on your computer.
 
-## Translate EPUB and PDF books in 11 languages
+## 11 languages
 
-Any of 11 languages as source or target: English, Russian, Spanish, French, German, Italian, Portuguese, Chinese, Japanese, Korean, and Turkish. Click a thumbnail for the full size.
+Translate between English, Russian, Spanish, French, German, Italian, Portuguese, Chinese, Japanese, Korean, and Turkish. Click a screenshot to see the full translation view.
 
 <table>
   <tr>
@@ -134,17 +139,10 @@ Any of 11 languages as source or target: English, Russian, Spanish, French, Germ
 
 </details>
 
-## What you need
-
-- **Ollama** on the same computer, Python 3.10+ (installed via `uv` if missing), and enough memory and disk for your models
-- **Minimum models:** `translategemma:12b` for translation plus `gemma4:31b` for the other roles
-- **Author's stack** (cloud open-source models): Glossary and Refinement `gemma4:31b-cloud`, Translation `translategemma:27b`, Verifier and Judge `mistral-large-4:cloud`
-
 ## Honest expectations
 
-- A full book takes **10–15 hours** on local hardware. This is a pipeline, not a chat reply.
-- Quality depends on your models; smaller ones run with lower quality.
-- Models can still miss errors. Proofread before you publish.
+- Runtime depends on book length, hardware, and model choice.
+- Translation quality varies by model. Proofread before publishing.
 
 <details>
 <summary><b>Under the hood</b></summary>
@@ -182,7 +180,7 @@ Key files: `launch.py`, `src/translator.py`, `src/terminology.py`, `src/quality_
 | Ollama address | `http://localhost:11434` | Local model server |
 | Translation model | `translategemma:12b` preferred | Used by **START** |
 | Glossary / Refinement | First suitable instruct model | Used by **PREPARE** / **CONTINUE** |
-| Verifier | Different from Refinement | Checks proposed edits |
+| Verifier | Same as Judge by default | Choose a different model from Refinement for independent checks |
 | Judge | Different from Translation | Optional diagnostics |
 | Chunk size | `1200` characters | Paragraphs first, then sentences |
 | Genre | Auto | Fiction, Technical, Academic, Business, Poetry |
@@ -205,10 +203,6 @@ ruff check .
 Tests need no Ollama, models, or network.
 
 </details>
-
-## License
-
-[AGPL-3.0-only](LICENSE)
 
 <br><br>
 
