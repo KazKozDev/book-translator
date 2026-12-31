@@ -341,6 +341,9 @@
         /* Align the two glossary columns with the first two text panels below.
            The workspace reserves 304px for the job rail and 24px of padding
            at the end of its main column, so this is 2/3 of the text-panel width. */
+        .style-options { margin: 0 0 16px; color: var(--muted); font-size: .85rem; }
+        .style-options summary { cursor: pointer; width: fit-content; }
+        .style-options textarea { display: block; box-sizing: border-box; width: 100%; max-width: 720px; margin: 10px 0 5px; padding: 10px; resize: vertical; font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line); }
         .glossary-row { display: flex; align-items: stretch; width: calc(100% - 328px); margin-bottom: 18px; }
         .glossary-row[hidden] { display: none; }
         .more-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 0 0 66.666667%; gap: 0; min-width: 0; max-width: none; padding: 0; margin: 0; border: 1px solid var(--line); border-radius: 10px; background: #eceef0; overflow: hidden; }
@@ -847,6 +850,13 @@
                 </div>
 
             </div>
+
+            <details class="style-options" id="styleOptions">
+                <summary>Translation style (optional)</summary>
+                <textarea id="styleInstructions" aria-label="Translation style" rows="3" maxlength="2000"
+                    placeholder="Use a restrained, formal tone. Keep dialogue conversational and preserve period vocabulary."></textarea>
+                Saved with the job at Start. Sent to the translation and refinement models, including any cloud models you select.
+            </details>
 
             <div class="glossary-row" id="glossaryPanel" hidden>
                 <div class="more-panel">
@@ -1397,10 +1407,21 @@
 
         async function toggleJobPause() {
             if (!currentJobId) return;
+            const job = currentJobId;
             const action = currentJobPaused ? 'resume' : 'pause';
             const res = await fetch(`${API_URL}/${action}/${currentJobId}`, { method: 'POST' });
             if (!res.ok) { alert('Could not change pause state'); return; }
-            setJobPaused(!currentJobPaused);
+            if (job !== currentJobId) return;
+            setJobPaused(action === 'pause');
+            if (String(job).startsWith('prepare-')) {
+                try {
+                    if (currentJobPaused && workspaceGlossaryContext) {
+                        sessionStorage.setItem('pausedPrepare', JSON.stringify({ job, context: workspaceGlossaryContext }));
+                    } else {
+                        sessionStorage.removeItem('pausedPrepare');
+                    }
+                } catch { /* Pausing still works when storage is disabled. */ }
+            }
         }
 
         // Dropping the job also locks the button that acts on it. Without this
@@ -1722,9 +1743,18 @@
             if (!file) return;
             selectedFile = file;
             selectedDocumentFingerprint = null;
-            loadWorkspaceGlossaryForSelectedDocument();
-            setPrepareEnabled(true);
             showSourcePreview(file);
+            await loadWorkspaceGlossaryForSelectedDocument();
+            if (file !== selectedFile) return;
+            setPrepareEnabled(true);
+            let saved;
+            try { saved = JSON.parse(sessionStorage.getItem('pausedPrepare')); } catch { return; }
+            if (!saved) return;
+            const { job, context } = saved;
+            if (!context || JSON.stringify(context) !== JSON.stringify(workspaceGlossaryContext)) return;
+            document.getElementById('glossaryPanel').hidden = false;
+            document.getElementById('glossaryOptionsBtn').setAttribute('aria-expanded', 'true');
+            await handlePrepare(job);
         }
 
         function isDarkThemeActive() {
@@ -2863,7 +2893,7 @@
             syncReviewControls();
 
             try {
-                const response = await fetch(
+                const response = await pausableFetch(document.getElementById('reviewGenerateBtn'),
                     `${API_URL}/translations/${currentTranslationId}/review-chunks/${Number(chunk.index)}/alternatives`,
                     {
                         method: 'POST',
@@ -3201,7 +3231,7 @@
         // The result lands in the glossary textarea rather than being applied
         // straight to the run, because the whole value of deciding this up
         // front is that a person gets to decide the agreed renderings.
-        async function handlePrepare() {
+        async function handlePrepare(reconnectId = null) {
             const status = document.getElementById('prepareStatus');
             const button = document.getElementById('prepareBtn');
             const file = selectedFile || fileFromPastedText();
@@ -3232,7 +3262,9 @@
             }
 
             try {
-                const response = await fetch(`${API_URL}/prepare`, { method: 'POST', body: formData });
+                const response = reconnectId
+                    ? await fetch(`${API_URL}/prepare/${encodeURIComponent(reconnectId)}/reconnect`, { method: 'POST' })
+                    : await fetch(`${API_URL}/prepare`, { method: 'POST', body: formData });
                 if (!response.ok) {
                     const err = await response.json().catch(() => ({}));
                     throw new Error(err.error || `HTTP ${response.status}`);
@@ -3269,6 +3301,10 @@
                             progressBar.style.width = event.progress + '%';
                             progressInfo.textContent = event.message || `${event.stage}…`;
                             if (event.prepare_id) registerActiveJob(event.prepare_id);
+                            if (event.paused) {
+                                setJobPaused(true);
+                                status.textContent = event.message;
+                            }
                         }
                         if (event.error) {
                             throw new Error(event.error);
@@ -3352,6 +3388,9 @@
                 status.classList.add('has-errors');
                 status.textContent = `Prepare failed: ${error.message}`;
             } finally {
+                try {
+                    if (!currentJobPaused) sessionStorage.removeItem('pausedPrepare');
+                } catch { /* Storage is optional. */ }
                 glossaryField.removeAttribute('aria-busy');
                 if (!glossaryField.value.trim()) updateGlossaryPlaceholder();
                 button.disabled = false;
@@ -3532,7 +3571,7 @@
             });
             // Start may have created a glossary since the list was last read.
             sharedGlossaryField.addEventListener('focus', refreshSharedGlossaryNames);
-            document.getElementById('prepareBtn').addEventListener('click', handlePrepare);
+            document.getElementById('prepareBtn').addEventListener('click', () => handlePrepare());
             document.getElementById('copyGlossaryPromptBtn').addEventListener(
                 'click',
                 copyGlossaryVerificationPrompt,
@@ -3625,6 +3664,39 @@
         // independently — never triggered automatically, since several tests
         // (LLM judge, backtranslation) call the model again and are too slow
         // to run on every translation.
+        // Independent controls let concurrent checks pause without taking
+        // over the translation job's progress bar.
+        async function pausableFetch(anchor, url, options) {
+            const id = 'aux-' + Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                byte => byte.toString(16).padStart(2, '0')).join('');
+            const toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'header-action';
+            toggle.textContent = 'Pause';
+            toggle.title = 'Pause at the next model call or batch. Paused requests expire after 15 minutes.';
+            let paused = false;
+            toggle.onclick = async () => {
+                toggle.disabled = true;
+                try {
+                    const action = paused ? 'resume' : 'pause';
+                    const response = await fetch(`${API_URL}/${action}/${id}`, { method: 'POST' });
+                    if (!response.ok) throw new Error('This request is not running.');
+                    paused = !paused;
+                    toggle.textContent = paused ? 'Resume' : 'Pause';
+                } catch (error) {
+                    if (toggle.isConnected) alert(error.message);
+                } finally {
+                    toggle.disabled = false;
+                }
+            };
+            anchor.after(toggle);
+            try {
+                return await fetch(url, { ...options, headers: { ...options.headers, 'X-Run-Id': id } });
+            } finally {
+                toggle.remove();
+            }
+        }
+
         async function runEvaluationTest(testName) {
             if (!currentTranslationId) {
                 alert('Run a translation first — tests need a draft (and Stage 2 tests need a refined translation) to evaluate.');
@@ -3648,7 +3720,10 @@
                     ? document.getElementById('judgeModel')
                     : null;
 
-                const response = await fetch(`${API_URL}/evaluate/${currentTranslationId}/${testName}`, {
+                const canPause = modelBasedTests.has(testName)
+                    || ['labse_alignment', 'language_id', 'comet_kiwi', 'comet_kiwi_final'].includes(testName);
+                const send = canPause && btn ? (url, opts) => pausableFetch(btn, url, opts) : fetch;
+                const response = await send(`${API_URL}/evaluate/${currentTranslationId}/${testName}`, {
                     method: 'POST',
                     headers: judgeSelect ? { 'Content-Type': 'application/json' } : undefined,
                     body: judgeSelect ? JSON.stringify({ judge_model: judgeSelect.value }) : undefined,
@@ -3737,6 +3812,7 @@
         }
 
         function handleFileSelect(file) {
+            if (currentTranslationId || selectedFile) document.getElementById('styleInstructions').value = '';
             selectedFile = file;
             sourceBookIdentity = { title: '', author: '' };
             selectedDocumentFingerprint = null;
@@ -4190,6 +4266,7 @@
             formData.append('targetLanguage', document.getElementById('targetLanguage').value);
             formData.append('model', document.getElementById('model').value);
             formData.append('genre', document.getElementById('genre').value);
+            formData.append('styleInstructions', document.getElementById('styleInstructions').value);
             const glossaryText = document.getElementById('glossary').value;
             formData.append('glossary', glossaryText);
             // Start is the approval boundary for the editable glossary.
@@ -4603,6 +4680,8 @@
         function resetForm() {
             sourcePreviewToken += 1;
             document.getElementById('translationForm').reset();
+            sourceBookIdentity = { title: '', author: '' };
+            document.getElementById('styleOptions').open = false;
             document.getElementById('fileInput').value = '';
             selectedFile = null;
             clearWorkspaceGlossaryBinding();
@@ -4834,6 +4913,7 @@
                 selectedFile = null;
                 clearWorkspaceGlossaryBinding();
                 forgetDocument();
+                sourceBookIdentity = { title: t.book_title || '', author: t.book_author || '' };
                 rememberActiveTranslation(t.id);
                 revealedLiveTranslation = true;
                 translationPreviews = {
@@ -4846,6 +4926,8 @@
                 if (t.target_lang) document.getElementById('targetLanguage').value = t.target_lang;
                 if (t.model) document.getElementById('model').value = t.model;
                 if (t.genre) document.getElementById('genre').value = t.genre;
+                document.getElementById('styleInstructions').value = t.style_instructions || '';
+                document.getElementById('styleOptions').open = !!t.style_instructions;
                 setPrepareEnabled(false);
                 updateModelNote();
                 // After the languages are in place: the glossary is scoped to

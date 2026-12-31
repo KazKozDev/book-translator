@@ -327,12 +327,16 @@ def test_each_pipeline_role_uses_its_own_requested_model(tmp_path, monkeypatch):
         'added_by_model': [],
     }
     assert RecordingTranslator.glossary_builder_calls == 1
-    start_response = client.post('/translate', data=upload('translation-model'), content_type='multipart/form-data')
+    start_response = client.post('/translate', data={
+        **upload('translation-model'), 'styleInstructions': 'Use formal dialogue.',
+    }, content_type='multipart/form-data')
     assert start_response.status_code == 200
     start_response.get_data()  # Consume the SSE generator so it persists the draft.
 
     with sqlite3.connect(database_path) as conn:
         translation_id = conn.execute('SELECT id FROM translations').fetchone()[0]
+
+    assert client.get(f'/translations/{translation_id}').json['style_instructions'] == 'Use formal dialogue.'
 
     # Reaching Start is the user's approval of the editable glossary.  The
     # persisted row must not remain in the old "proposed" limbo state.

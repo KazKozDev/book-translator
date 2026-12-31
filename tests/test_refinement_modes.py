@@ -246,3 +246,42 @@ def test_skip_mode_does_not_need_an_instruct_model(draft_job, monkeypatch):
         ).fetchone()
     assert status == 'completed'
     assert json.loads(final) == [DRAFT]
+
+
+def test_style_follows_the_job_through_both_passes(draft_job, monkeypatch, tmp_path):
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(app_module, 'UPLOAD_FOLDER', str(tmp_path))
+    monkeypatch.setattr(app_module, 'cache', app_module.TranslationCache(str(tmp_path / 'cache.db')))
+    prompts = []
+
+    def translate(self, url, **kwargs):
+        prompts.append(kwargs['json']['prompt'])
+        return SimpleNamespace(raise_for_status=lambda: None, text=json.dumps({'response': DRAFT}))
+
+    def review(self, prompt, **kwargs):
+        prompts.append(prompt)
+        return '[]'
+
+    monkeypatch.setattr(app_module.requests.Session, 'post', translate)
+    monkeypatch.setattr(BookTranslator, '_call_model', review)
+    client = app_module.app.test_client()
+    style = 'Keep the informal tone.'
+    for guidance in (style, '', ''):
+        response = client.post('/translate', data={
+            'file': (BytesIO(SOURCE.encode()), 'sample.txt'),
+            'sourceLanguage': 'en', 'targetLanguage': 'ru', 'model': 'translategemma:12b',
+            'styleInstructions': guidance,
+        })
+        assert response.status_code == 200
+        response.get_data()
+        with sqlite3.connect(app_module.DB_PATH) as conn:
+            job = conn.execute('SELECT MAX(id) FROM translations').fetchone()[0]
+        response = client.post(f'/refine/{job}', json={'model': 'reviewer:12b', 'mode': 'auto'})
+        assert response.status_code == 200
+        response.get_data()
+        assert client.get(f'/translations/{job}').json['status'] == 'completed'
+
+    # Same source and draft, different instructions. Only the last run can reuse both.
+    assert [style in prompt for prompt in prompts] == [True, True, False, False]

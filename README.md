@@ -84,6 +84,8 @@ Compare the source, draft, and editable translation in the **Review desk**. Expo
 
 ## Working with a book
 
+Before **Start**, open **Translation style** to specify tone, register, or vocabulary. Tolmach saves these instructions with the job and uses them for the draft, refinement, and alternatives.
+
 **Glossary rules**
 - Choose `exact`, `inflectable`, or `preferred` per term. Add `{notes}` for context.
 - Reuse approved entries across chapters with **Shared glossary**.

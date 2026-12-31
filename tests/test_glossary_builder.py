@@ -86,10 +86,12 @@ def test_extract_uses_gliner_batch_inference(monkeypatch):
 
     monkeypatch.setitem(sys.modules, 'gliner', types.SimpleNamespace(GLiNER=FakeGLiNER))
 
+    progress = []
     records = build_glossary.extract(
         ['Mr. Fenwick arrived.', 'Mr. Fenwick left.'], ['person'], 0.4,
-        'local-gliner', 'cpu', 2,
+        'local-gliner', 'cpu', 2, progress_callback=lambda fraction, label: progress.append((fraction, label)),
     )
+    assert progress[0][0] == 0 and 'Loading GLiNER' in progress[0][1]
 
     assert seen == {
         'model_name': 'local-gliner',

@@ -81,3 +81,12 @@ def test_read_uploaded_book_accepts_docx(tmp_path, monkeypatch):
     assert chapters is not None and len(chapters) == 2
     assert '=== Chapter 1 ===' in text
     assert Path(filepath).exists()
+
+
+def test_docx_preview_includes_book_identity(tmp_path, monkeypatch):
+    monkeypatch.setattr(translator, 'UPLOAD_FOLDER', str(tmp_path))
+    path = _docx(tmp_path / 'original.docx', [('Hello', None)], title='Book', author='Author')
+    with path.open('rb') as upload:
+        response = translator.app.test_client().post('/source-preview', data={'file': (upload, 'copy.docx')})
+    assert response.status_code == 200
+    assert (response.json['title'], response.json['author']) == ('Book', 'Author')

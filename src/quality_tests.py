@@ -32,6 +32,10 @@ from terminology import TerminologyManager
 
 
 class QualityTests:
+    @staticmethod
+    def checkpoint():
+        """Overridden by interactive jobs that support pausing."""
+
     # Optional document diagnostics. They stay lazy because loading either
     # model is a deliberate quality-check action, never a prerequisite for
     # translating a book.
@@ -628,7 +632,13 @@ class QualityTests:
         model = self._get_labse_model()
         source = original_chunks[:length]
         final = final_chunks[:length]
-        embeddings = model.encode(source + final, normalize_embeddings=True, show_progress_bar=False)
+        embeddings = []
+        texts = source + final
+        for offset in range(0, len(texts), 32):
+            self.checkpoint()
+            embeddings.extend(model.encode(
+                texts[offset:offset + 32], normalize_embeddings=True, show_progress_bar=False,
+            ))
         scores = [
             float(sum(left * right for left, right in zip(embeddings[index], embeddings[length + index])))
             for index in range(length)
@@ -689,6 +699,7 @@ class QualityTests:
         findings = []
         checked = 0
         for index, chunk in enumerate(final_chunks):
+            self.checkpoint()
             if len(chunk.strip()) < 20:
                 continue
             result = classifier(chunk[:2000], truncation=True)[0]
@@ -756,6 +767,7 @@ class QualityTests:
         samples_used = 0
 
         for idx in indices:
+            self.checkpoint()
             original, draft, final = original_chunks[idx], draft_chunks[idx], final_chunks[idx]
             if not draft.strip() or not final.strip() or not original.strip():
                 continue
@@ -851,6 +863,7 @@ class QualityTests:
         judge — same rubric, different candidate text."""
         adequacy_scores, fluency_scores, samples_used = [], [], 0
         for original, candidate in pairs:
+            self.checkpoint()
             if not original.strip() or not candidate.strip():
                 continue
             prompt = self._adequacy_fluency_prompt(source_name, target_name, original, candidate)
@@ -965,6 +978,7 @@ class QualityTests:
         indices = self._sample_indices(len(original_chunks), self.EVAL_SAMPLE_SIZE)
         scores = []
         for idx in indices:
+            self.checkpoint()
             original = original_chunks[idx]
             draft = draft_chunks[idx]
             if not original.strip() or not draft.strip():
@@ -1053,6 +1067,7 @@ class QualityTests:
                 raise ValueError('No chunks available to score')
 
             try:
+                self.checkpoint()
                 model_dir = snapshot_download(repo_id=self.COMET_KIWI_MODEL)
             except GatedRepoError:
                 return {
@@ -1068,6 +1083,7 @@ class QualityTests:
                 }
 
             checkpoint_path = os.path.join(model_dir, 'checkpoints', 'model.ckpt')
+            self.checkpoint()
             model = load_from_checkpoint(checkpoint_path)
             # unbabel-comet's DataLoader setup (comet/models/base.py) always
             # passes multiprocessing_context="fork" when MPS is available,
@@ -1081,6 +1097,7 @@ class QualityTests:
             # all — is what comet already does on every other platform, so
             # make it think MPS isn't available for the scope of this one
             # CPU-only (gpus=0) call.
+            self.checkpoint()
             mps_is_available = torch.backends.mps.is_available
             torch.backends.mps.is_available = lambda: False
             try:

@@ -189,6 +189,8 @@ def normalize(s: str) -> str:
 def extract(chunks: list[str], labels: list[str], threshold: float, model_name: str,
             device: str, batch_size: int,
             progress_callback: Callable[[float, str], None] | None = None):
+    if progress_callback is not None:
+        progress_callback(0.0, 'Loading GLiNER for name extraction…')
     ner = load_ner(model_name, device)
 
     records: dict[tuple[str, str], dict] = {}
