@@ -113,6 +113,33 @@ def test_auto_mode_still_patches_the_draft(draft_job, monkeypatch):
     assert cache.writes == 1
 
 
+def test_auto_cache_reuses_only_the_same_draft(draft_job, monkeypatch, tmp_path):
+    """The same source can have a different draft after switching models."""
+    translation_id, _ = draft_job
+    monkeypatch.setattr(
+        app_module, 'cache', app_module.TranslationCache(str(tmp_path / 'cache.db')),
+    )
+    calls = _script_model_calls(monkeypatch, [FIX, '[]'])
+    _run(translation_id, 'auto')
+
+    other_draft = DRAFT.replace('фирмы', 'компании')
+    with sqlite3.connect(app_module.DB_PATH) as conn:
+        other_id = conn.execute(
+            '''INSERT INTO translations
+               (filename, source_lang, target_lang, model, status,
+                original_chunks, draft_chunks)
+               VALUES (?, ?, ?, ?, ?, ?, ?)''',
+            ('book.txt', 'english', 'russian', 'other:27b', 'stage1_completed',
+             json.dumps([SOURCE]), json.dumps([other_draft], ensure_ascii=False)),
+        ).lastrowid
+
+    _, fresh, _ = _run(other_id, 'auto')
+    _, repeated, _ = _run(other_id, 'auto')
+
+    assert fresh['translated_text'] == repeated['translated_text'] == other_draft
+    assert calls == ['reviewer:12b', 'reviewer:12b']
+
+
 def test_manual_mode_reports_the_fix_and_leaves_the_draft_alone(draft_job, monkeypatch):
     translation_id, cache = draft_job
     calls = _script_model_calls(monkeypatch, [FIX])

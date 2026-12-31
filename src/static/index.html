@@ -4181,6 +4181,9 @@
                 alert('Please select a file or enter text');
                 return;
             }
+            // An archived job can leave its model in the hidden selector.
+            // A new Start should use the current Settings choice.
+            syncModelsFromSettings();
             const formData = new FormData();
             formData.append('file', fileToUpload);
             formData.append('sourceLanguage', document.getElementById('sourceLanguage').value);

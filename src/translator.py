@@ -2021,7 +2021,9 @@ class BookTranslator(QualityTests):
                     stage2_details = {}
                     if mode == 'skip':
                         final_translation = draft_chunk
-                    elif cached_result:
+                    # The same source can yield a different draft after a
+                    # model switch. Only replay edits made to this draft.
+                    elif cached_result and cached_result['machine_translation'] == draft_chunk:
                         final_translation = cached_result['translated_text']
                         stage2_details = {
                             'cache_hit': True,
