@@ -13,6 +13,17 @@ import pytest
 import translator as app_module
 
 
+def test_review_only_offers_independent_fixes_to_the_provider():
+    chunk = {'index': 0, 'final': 'Platform one. Wait here.', 'issues': [
+        {'span': 'Platform one.', 'replacement': 'Platform one. Wait here.',
+         'requires_prior_edits': True},
+        {'span': 'Wait here.', 'replacement': 'Please wait here.'},
+    ]}
+    case = app_module._frontier_review_case(chunk, {'source_lang': 'en', 'target_lang': 'fr'})
+
+    assert [issue['issue_index'] for issue in case['issues']] == [1]
+
+
 @pytest.fixture
 def review_app(tmp_path, monkeypatch):
     database_path = tmp_path / 'translations.db'

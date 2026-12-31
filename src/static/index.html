@@ -2269,7 +2269,7 @@
         }
 
         function reviewIssueReplacement(issue, currentText) {
-            if (!issue || typeof issue.span !== 'string' || typeof issue.replacement !== 'string') {
+            if (!issue || issue.requires_prior_edits || typeof issue.span !== 'string' || typeof issue.replacement !== 'string') {
                 return null;
             }
             const span = issue.span;
@@ -2484,7 +2484,7 @@
             (chunk.issues || []).forEach((issue, issueIndex) => {
                 const severity = issue.severity ? String(issue.severity) : 'unspecified';
                 const type = issue.type ? String(issue.type).replaceAll('_', ' ') : 'issue';
-                const hasProposedEdit = typeof issue.span === 'string'
+                const hasProposedEdit = !issue.requires_prior_edits && typeof issue.span === 'string'
                     && typeof issue.replacement === 'string'
                     && !!issue.span.trim()
                     && !!issue.replacement.trim()
@@ -2495,6 +2495,7 @@
                     [
                         issue.span ? `Original: ${issue.span}` : '',
                         issue.replacement ? `Proposed: ${issue.replacement}` : '',
+                        issue.requires_prior_edits ? 'This fix depends on an earlier edit. Check the Final text.' : '',
                     ],
                     severity.toLowerCase() === 'major' || severity.toLowerCase() === 'critical' ? 'is-major' : '',
                     hasProposedEdit

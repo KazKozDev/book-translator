@@ -331,7 +331,8 @@ def _heal_orphaned_runs() -> None:
 #       target are the same language, a chunk that is still written in the
 #       source language is named to the reviewer outright, and dropped errors
 #       are counted per guard instead of vanishing from the chunk log
-STAGE2_PIPELINE_VERSION = 'v9'
+#   v10: the repetition guard follows the occurrence a patch will replace
+STAGE2_PIPELINE_VERSION = 'v10'
 
 # What Continue does with the draft. 'auto' is the estimate -> patch -> verify
 # pass. 'manual' still runs the estimate, but writes nothing into the text:
@@ -3062,8 +3063,21 @@ class BookTranslator(QualityTests):
             >= cls.COPIED_REPLACEMENT_MIN_RUN
         )
 
+    @staticmethod
+    def _first_free_span(
+        draft: str, span: str, claimed: List[Tuple[int, int]],
+    ) -> Optional[Tuple[int, int]]:
+        """Locate an edit in the original draft, skipping earlier edits."""
+        start = draft.find(span)
+        while start != -1:
+            end = start + len(span)
+            if not any(start < right and left < end for left, right in claimed):
+                return start, end
+            start = draft.find(span, start + 1)
+        return None
+
     @classmethod
-    def _repeats_the_draft(cls, replacement: str, draft_translation: str, span: str) -> bool:
+    def _repeats_the_draft(cls, replacement: str, following: str) -> bool:
         """Whether applying this replacement would print a passage twice.
 
         The observed shape, on a chapter the review pass reported as nine
@@ -3084,10 +3098,6 @@ class BookTranslator(QualityTests):
         duplicated paragraph is a flaw, a missing one is a different and
         worse one.
         """
-        start = draft_translation.find(span)
-        if start < 0:
-            return False
-        following = draft_translation[start + len(span):]
         if not following.strip():
             return False
         return (
@@ -3184,7 +3194,7 @@ class BookTranslator(QualityTests):
     def validate_estimate_spans(
         cls, items: List[Dict], draft_translation: str, original_text: str = '',
         source_lang: str = '', dropped: Optional[Dict[str, int]] = None,
-        agreed_targets: Optional[Set[str]] = None,
+        agreed_targets: Optional[Set[str]] = None, apply_fixes: bool = True,
     ) -> List[Dict]:
         """Keep only the reported errors that can actually be acted on.
 
@@ -3237,7 +3247,7 @@ class BookTranslator(QualityTests):
         agreed = frozenset(
             cls._comparable(target) for target in (agreed_targets or ())
         )
-        validated, seen = [], set()
+        candidates, seen = [], set()
         for item in items:
             span = item.get('span')
             replacement = item.get('replacement')
@@ -3246,7 +3256,8 @@ class BookTranslator(QualityTests):
             span, replacement = span.strip(), replacement.strip()
             if len(span) < 2 or not replacement or span == replacement:
                 continue
-            if span not in draft_translation:
+            start = draft_translation.find(span)
+            if start < 0:
                 # The dominant way a review answer produces nothing: the model
                 # reported an error about a string that is not in the draft at
                 # all. Counted, because without it this chunk reads as "0 found
@@ -3261,10 +3272,7 @@ class BookTranslator(QualityTests):
                 )
                 continue
             if span in seen:
-                # Deliberately not counted. The first report of this span is
-                # already represented — in `validated` or, if a guard took it,
-                # in `dropped` — so counting the second would double-count one
-                # model mistake.
+                # Keep the first valid proposal for a span in report order.
                 continue
 
             error_type = str(item.get('type') or '').strip().lower()
@@ -3312,7 +3320,38 @@ class BookTranslator(QualityTests):
                     "%r => %r", span[:60], replacement[:60],
                 )
                 continue
-            if cls._repeats_the_draft(replacement, draft_translation, span):
+            # A rejected proposal must not hide a later one for the same span.
+            end = start + len(span)
+            repeats = cls._repeats_the_draft(replacement, draft_translation[end:])
+            if not repeats:
+                seen.add(span)
+            error = {
+                'span': span,
+                'replacement': replacement,
+                'type': error_type,
+                'severity': severity,
+            }
+            candidates.append((error, end, repeats))
+
+        # Auto applies the worst errors first. Only recheck spans displaced
+        # by an earlier edit. In manual mode each suggestion stands alone.
+        candidates.sort(key=lambda candidate: cls.SEVERITIES.index(candidate[0]['severity']))
+        claimed, validated, accepted = [], [], set()
+        for error, first_end, repeats in candidates:
+            span, replacement = error['span'], error['replacement']
+            position = None
+            if (
+                apply_fixes and len(validated) < cls.MAX_ESTIMATE_SPANS
+                and span not in accepted and cls.is_actionable_error(error)
+            ):
+                position = cls._first_free_span(draft_translation, span, claimed)
+                if position and position[1] != first_end:
+                    repeated_at_first = repeats
+                    repeats = cls._repeats_the_draft(replacement, draft_translation[position[1]:])
+                    if repeated_at_first and not repeats:
+                        # Review applies a single suggestion at the first match.
+                        error['requires_prior_edits'] = True
+            if repeats:
                 cls._drop(dropped, 'repeats the draft')
                 logger.translation_logger.info(
                     "Stage 2 dropped a reported error whose replacement repeats "
@@ -3321,16 +3360,13 @@ class BookTranslator(QualityTests):
                 )
                 continue
 
-            seen.add(span)
-            validated.append({
-                'span': span,
-                'replacement': replacement,
-                'type': error_type,
-                'severity': severity,
-            })
+            if span in accepted:
+                continue
+            if position:
+                claimed.append(position)
+            accepted.add(span)
+            validated.append(error)
 
-        # Worst first, so that if the cap bites it bites the trivia.
-        validated.sort(key=lambda error: cls.SEVERITIES.index(error['severity']))
         return validated[:cls.MAX_ESTIMATE_SPANS]
 
     def stage2_estimate(
@@ -3343,6 +3379,7 @@ class BookTranslator(QualityTests):
         terminology_violations: Optional[List[Dict[str, str]]] = None,
         dropped: Optional[Dict[str, int]] = None,
         agreed_targets: Optional[Set[str]] = None,
+        apply_fixes: bool = True,
     ) -> Tuple[List[Dict], Optional[str]]:
         """STAGE 2a: what is wrong with this draft, as located spans.
 
@@ -3403,6 +3440,7 @@ class BookTranslator(QualityTests):
             source_code if two_languages else '',
             dropped,
             agreed_targets,
+            apply_fixes=apply_fixes,
         ), None
 
     @staticmethod
@@ -3416,8 +3454,8 @@ class BookTranslator(QualityTests):
                 return code
         return folded
 
-    @staticmethod
-    def stage2_patch(draft_translation: str, errors: List[Dict]) -> Tuple[str, List[Dict]]:
+    @classmethod
+    def stage2_patch(cls, draft_translation: str, errors: List[Dict]) -> Tuple[str, List[Dict]]:
         """STAGE 2b: apply the reported fixes, and only those.
 
         Pure string surgery, no model involved: each span is replaced at its
@@ -3431,20 +3469,11 @@ class BookTranslator(QualityTests):
         edits, applied = [], []
         claimed: List[Tuple[int, int]] = []
         for error in errors:
-            span = error['span']
-            search_from = 0
-            while True:
-                start = draft_translation.find(span, search_from)
-                if start == -1:
-                    break
-                end = start + len(span)
-                if any(start < claimed_end and claimed_start < end for claimed_start, claimed_end in claimed):
-                    search_from = start + 1
-                    continue
-                claimed.append((start, end))
-                edits.append((start, end, error['replacement']))
+            position = cls._first_free_span(draft_translation, error['span'], claimed)
+            if position:
+                claimed.append(position)
+                edits.append((*position, error['replacement']))
                 applied.append(error)
-                break
 
         if not edits:
             return draft_translation, []
@@ -3681,6 +3710,7 @@ class BookTranslator(QualityTests):
             terminology_violations=terminology_violations,
             dropped=dropped,
             agreed_targets=agreed_targets,
+            apply_fixes=apply_fixes,
         )
         actionable = [error for error in errors if self.is_actionable_error(error)]
         details: Dict = {
@@ -4589,7 +4619,7 @@ def _frontier_review_case(chunk: Dict, translation_row) -> Optional[Dict]:
     final = chunk.get('final') or ''
     issues = []
     for issue_index, issue in enumerate(chunk.get('issues') or []):
-        if not isinstance(issue, dict):
+        if not isinstance(issue, dict) or issue.get('requires_prior_edits'):
             continue
         span = issue.get('span')
         replacement = issue.get('replacement')
