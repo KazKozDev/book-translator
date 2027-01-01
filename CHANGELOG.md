@@ -10,6 +10,7 @@ Notable changes to Tolmach are documented here.
 - Prepare shows when GLiNER loads and checks for pause between groups of up to six decisions. After a server restart, reload the same tab and choose **Resume Prepare**. SQLite stores completed stages, including name candidates and source excerpts. Success clears the checkpoint. Starting Prepare clears checkpoints older than seven days.
 - Review detects short copied sentences and requests a translation if the reviewer returns no edits for a fully copied draft. Proposed edits still go through the usual checks.
 - Model-based quality checks and alternative generation can pause at the next checkpoint. Paused requests expire after 15 minutes.
+- Fixed **CONTINUE** losing its progress display when the tab had been closed during **START**.
 
 ## [3.2.0] — 2026-10-08
 
