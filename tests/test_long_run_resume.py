@@ -207,3 +207,34 @@ def test_closing_sse_does_not_mark_detached_job_interrupted(tmp_path, monkeypatc
         ).fetchone()
     assert status == 'stage1_completed'
     assert len(json.loads(drafts)) == 2
+
+
+def test_continue_ignores_progress_left_by_a_closed_tab(tmp_path, monkeypatch):
+    """Start ran to its end with no reader, so its events were never drained."""
+    client, database_path = _client(tmp_path, monkeypatch)
+
+    def slow_stage2(self, translation_id, *args, **kwargs):
+        time.sleep(0.2)
+        yield {'progress': 100, 'status': 'completed'}
+
+    monkeypatch.setattr(FakeTranslator, 'translate_stage2', slow_stage2, raising=False)
+    with sqlite3.connect(database_path) as conn:
+        translation_id = conn.execute(
+            '''INSERT INTO translations
+               (filename, source_lang, target_lang, model, status,
+                original_chunks, draft_chunks, progress)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+            (
+                'book.txt', 'en', 'ru', 'stub', 'stage1_completed',
+                json.dumps(['One.']), json.dumps(['Один.']), 100,
+            ),
+        ).lastrowid
+    app_module._emit_progress(translation_id, {'progress': 100, 'status': 'stage1_completed'})
+    app_module._emit_progress(translation_id, app_module._PROGRESS_SENTINEL)
+
+    response = client.post(f'/refine/{translation_id}', json={'model': 'stub'})
+    assert response.status_code == 200
+    payload = response.get_data(as_text=True)
+
+    assert '"status": "completed"' in payload
+    assert 'stage1_completed' not in payload

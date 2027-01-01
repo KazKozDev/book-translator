@@ -6154,6 +6154,8 @@ def refine(translation_id):
     )
     translator.style_instructions = row['style_instructions']
 
+    # If the tab closed during Start, its unread events would end this stream early.
+    _clear_progress_queue(translation_id)
     _emit_progress(translation_id, {
         'progress': 1,
         'stage': 'starting',
