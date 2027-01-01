@@ -1,18 +1,9 @@
-<h1 align="center">Tolmach — AI Book Translator</h1>
+# Tolmach — AI Book Translator
 
-<p align="center">
-  <b>Translate a whole novel on your own computer.</b><br>
-  Tolmach builds a glossary, translates chapter by chapter, and checks proposed edits against the original.<br>
-  Run locally with Ollama or use Ollama Cloud.
-</p>
+Translate a whole novel on your own computer. Tolmach builds a glossary, translates chapter by chapter, and checks proposed edits against the original. Run locally or use Cloud.
 
-<p align="center">
-  EPUB · PDF · DOCX · TXT &nbsp;→&nbsp; TXT · PDF · EPUB
-</p>
-
-<p align="center">
-  <img src="assets/tolmach-garden.gif" width="820" alt="Tolmach translates The Paper Garden, keeps character names consistent, and shows the draft and refined translation side by side.">
-</p>
+<img src="assets/tolmach-garden.gif" width="820" alt="Tolmach translates The Paper Garden, keeps character names consistent, and shows the draft and refined translation side by side.">
+EPUB · PDF · DOCX · TXT &nbsp;→&nbsp; TXT · PDF · EPUB
 
 ## What you need
 
