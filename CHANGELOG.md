@@ -7,7 +7,8 @@ Notable changes to Tolmach are documented here.
 - Added optional translation style instructions per job (#4). Changing style or genre invalidates cached drafts and refinements.
 - New jobs use the model selected in Settings. Refinement checks the draft before reusing edits (#40). Length counts the full source even when the preview is truncated (#41).
 - Review checks repeated text at the actual edit position. A short glossary target is allowed only for its matching source term. The reviewer now gets a hint about copied passages in Chinese, Japanese, Korean, Italian, Portuguese and Turkish (#24).
-- Prepare shows when GLiNER loads and checks for pause between groups of up to six decisions. A paused preparation can reconnect after reloading the same tab with its saved file while the server is running.
+- Prepare shows when GLiNER loads and checks for pause between groups of up to six decisions. After a server restart, reload the same tab and choose **Resume Prepare**. SQLite stores completed stages, including name candidates and source excerpts. Success clears the checkpoint. Starting Prepare clears checkpoints older than seven days.
+- Review detects short copied sentences and requests a translation if the reviewer returns no edits for a fully copied draft. Proposed edits still go through the usual checks.
 - Model-based quality checks and alternative generation can pause at the next checkpoint. Paused requests expire after 15 minutes.
 
 ## [3.2.0] — 2026-10-08

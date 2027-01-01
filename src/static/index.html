@@ -620,6 +620,9 @@
         .theme-dark .rail-value.signature-score.test-flagged { color: #f87171; }
 
         .progress-bar-container { height: 3px; margin: 2px 0 14px; border-radius: 2px; background: var(--line); overflow: hidden; }
+        .progress-bar.is-loading { width: 35% !important; animation: load-model 1.4s ease-in-out infinite alternate; }
+        @keyframes load-model { from { transform: translateX(0); } to { transform: translateX(185%); } }
+        @media (prefers-reduced-motion: reduce) { .progress-bar.is-loading { animation: none; } }
         .progress-bar { display: block; width: 0; height: 100%; background: var(--accent); transition: width .3s; }
 
         .metric-row { display: block; margin: 0; }
@@ -1384,6 +1387,7 @@
 
         function setJobPaused(paused) {
             currentJobPaused = paused;
+            document.getElementById('progressBar').style.animationPlayState = paused ? 'paused' : 'running';
             syncPauseButton();
         }
 
@@ -1405,6 +1409,8 @@
             syncPauseButton();
         }
 
+        let prepareSettings = null;
+
         async function toggleJobPause() {
             if (!currentJobId) return;
             const job = currentJobId;
@@ -1416,7 +1422,7 @@
             if (String(job).startsWith('prepare-')) {
                 try {
                     if (currentJobPaused && workspaceGlossaryContext) {
-                        sessionStorage.setItem('pausedPrepare', JSON.stringify({ job, context: workspaceGlossaryContext }));
+                        sessionStorage.setItem('pausedPrepare', JSON.stringify({ job, context: workspaceGlossaryContext, settings: prepareSettings }));
                     } else {
                         sessionStorage.removeItem('pausedPrepare');
                     }
@@ -1754,7 +1760,7 @@
             if (!context || JSON.stringify(context) !== JSON.stringify(workspaceGlossaryContext)) return;
             document.getElementById('glossaryPanel').hidden = false;
             document.getElementById('glossaryOptionsBtn').setAttribute('aria-expanded', 'true');
-            await handlePrepare(job);
+            await handlePrepare(job, saved.settings);
         }
 
         function isDarkThemeActive() {
@@ -3231,7 +3237,7 @@
         // The result lands in the glossary textarea rather than being applied
         // straight to the run, because the whole value of deciding this up
         // front is that a person gets to decide the agreed renderings.
-        async function handlePrepare(reconnectId = null) {
+        async function handlePrepare(reconnectId = null, savedSettings = null, recover = false) {
             const status = document.getElementById('prepareStatus');
             const button = document.getElementById('prepareBtn');
             const file = selectedFile || fileFromPastedText();
@@ -3250,7 +3256,17 @@
             formData.append('model', document.getElementById('generalInstructModel').value);
             formData.append('genre', document.getElementById('genre').value);
             appendSharedGlossaryFields(formData);
-
+            if (savedSettings) {
+                for (const key of ['model', 'genre', 'sharedGlossary']) {
+                    formData.set(key, savedSettings[key] || '');
+                }
+            }
+            prepareSettings = {
+                model: formData.get('model'), genre: formData.get('genre'),
+                sharedGlossary: formData.get('sharedGlossary'),
+            };
+            if (recover) formData.set('recoverPrepare', reconnectId);
+            let completed = false;
             button.disabled = true;
             status.classList.remove('has-errors');
             status.textContent = 'Scanning recurring entities, clustering source variants, and proposing the translation contract — no translation yet…';
@@ -3262,9 +3278,26 @@
             }
 
             try {
-                const response = reconnectId
+                const response = reconnectId && !recover
                     ? await fetch(`${API_URL}/prepare/${encodeURIComponent(reconnectId)}/reconnect`, { method: 'POST' })
                     : await fetch(`${API_URL}/prepare`, { method: 'POST', body: formData });
+                if (reconnectId && !recover && response.status === 404 && savedSettings) {
+                    status.textContent = 'The server restarted. Resume from the last completed Prepare stage. ';
+                    const resume = document.createElement('button');
+                    resume.type = 'button';
+                    resume.className = 'header-action';
+                    resume.textContent = 'Resume Prepare';
+                    const context = workspaceGlossaryContext;
+                    resume.onclick = () => {
+                        if (selectedFile !== file || workspaceGlossaryContext !== context) {
+                            status.textContent = 'The book or language pair changed. Start Prepare again.';
+                            return;
+                        }
+                        handlePrepare(reconnectId, savedSettings, true);
+                    };
+                    status.append(resume);
+                    return;
+                }
                 if (!response.ok) {
                     const err = await response.json().catch(() => ({}));
                     throw new Error(err.error || `HTTP ${response.status}`);
@@ -3298,6 +3331,7 @@
                             continue;
                         }
                         if (typeof event.progress === 'number') {
+                            progressBar.classList.toggle('is-loading', event.stage === 'loading');
                             progressBar.style.width = event.progress + '%';
                             progressInfo.textContent = event.message || `${event.stage}…`;
                             if (event.prepare_id) registerActiveJob(event.prepare_id);
@@ -3311,6 +3345,7 @@
                         }
                         if (event.stage === 'completed') {
                             data = event;
+                            completed = true;
                             progressBar.style.width = '100%';
                             progressInfo.textContent = 'Glossary ready — reviewing terms…';
                             break;
@@ -3389,8 +3424,9 @@
                 status.textContent = `Prepare failed: ${error.message}`;
             } finally {
                 try {
-                    if (!currentJobPaused) sessionStorage.removeItem('pausedPrepare');
+                    if (completed) sessionStorage.removeItem('pausedPrepare');
                 } catch { /* Storage is optional. */ }
+                document.getElementById('progressBar').classList.remove('is-loading');
                 glossaryField.removeAttribute('aria-busy');
                 if (!glossaryField.value.trim()) updateGlossaryPlaceholder();
                 button.disabled = false;

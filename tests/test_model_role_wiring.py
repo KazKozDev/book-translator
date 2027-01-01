@@ -307,7 +307,6 @@ def test_each_pipeline_role_uses_its_own_requested_model(tmp_path, monkeypatch):
         **upload('rendering-model'), 'entityModel': 'entity-model',
     }, content_type='multipart/form-data')
     assert prepare_response.status_code == 200
-    assert RecordingTranslator.entity_resolver_models == ['entity-model']
     assert 'rendering-model' in RecordingTranslator.selected_models
     final_event = None
     for line in prepare_response.get_data(as_text=True).splitlines():
@@ -317,6 +316,7 @@ def test_each_pipeline_role_uses_its_own_requested_model(tmp_path, monkeypatch):
                 final_event = event
                 break
     assert final_event is not None, 'Prepare SSE stream did not emit a completed event'
+    assert RecordingTranslator.entity_resolver_models == ['entity-model']
     assert final_event['entity_resolution'] == {
         'clustered_candidates': 0,
         'extracted_candidates': 0,

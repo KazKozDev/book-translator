@@ -99,7 +99,8 @@ Mr. Darcy   => мистер Дарси | inflectable
 **Review and resume**
 - Auto-apply edits, review suggestions, or skip refinement.
 - Filter by *Needs review* or request alternative translations.
-- **Pause** between chunks. **Resume** from the Archive after a restart.
+- **Pause** between chunks. **Resume** translations from the Archive after a restart.
+- For paused glossary preparation, reload the same tab and click **Resume Prepare** after restarting the server. Keep the saved file in browser storage.
 - Quality checks flag omissions, changed numbers, glossary violations, and repetition without rewriting text.
 
 **Import details**
@@ -166,7 +167,7 @@ Glossary   Ollama   Verifier
 - **Start** — chunks of about 1200 characters split at paragraph and sentence boundaries, streamed to SQLite and the browser.
 - **Continue** — located edits, deterministic guards, verifier with position-bias retry.
 - **Quality checks** — deterministic checks plus optional LLM judge, backtranslation chrF, LaBSE alignment, and COMET-Kiwi; wrong-language passages are flagged too.
-- **Storage** — `translations.db` (jobs, chunks, glossary, review state), `cache.db` (chunk cache for resumes).
+- **Storage** — `translations.db` (jobs, chunks, glossary, Prepare checkpoints, review state), `cache.db` (chunk cache for resumes).
 
 Key files: `launch.py`, `src/translator.py`, `src/terminology.py`, `src/quality_tests.py`, `src/epub_io.py`, `src/pdf_io.py`, `src/frontier_glossary.py`, `src/translation_cache.py`, `src/prompts/`, `tests/`.
 

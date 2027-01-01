@@ -117,12 +117,13 @@ _PROGRESS_QUEUES_LOCK = threading.RLock()
 _PROGRESS_SENTINEL = object()
 
 
-# Stage 0 /prepare has no single total to count down: it runs four ordered
+# Stage 0 /prepare has no single total to count down: it runs five ordered
 # steps whose duration varies wildly. These weights map each step's fraction
 # into one smooth 0-100% bar so the wait still feels measured instead of stuck.
-PREPARE_STAGE_ORDER = ['extracting', 'adjudicating', 'rendering', 'conflicts']
+PREPARE_STAGE_ORDER = ['loading', 'extracting', 'adjudicating', 'rendering', 'conflicts']
 PREPARE_STAGE_WEIGHTS = {
-    'extracting': 0.45,
+    'loading': 0.05,
+    'extracting': 0.40,
     'adjudicating': 0.10,
     'rendering': 0.40,
     'conflicts': 0.05,
@@ -338,7 +339,8 @@ def _heal_orphaned_runs() -> None:
 #       source language is named to the reviewer outright, and dropped errors
 #       are counted per guard instead of vanishing from the chunk log
 #   v10: the repetition guard follows the occurrence a patch will replace
-STAGE2_PIPELINE_VERSION = 'v10'
+#   v11: check short copied sentences as well as long matching passages
+STAGE2_PIPELINE_VERSION = 'v11'
 
 # What Continue does with the draft. 'auto' is the estimate -> patch -> verify
 # pass. 'manual' still runs the estimate, but writes nothing into the text:
@@ -374,6 +376,13 @@ def with_error_handling(f: Callable):
 def init_db():
     with sqlite3.connect(DB_PATH) as conn:
         conn.executescript('''
+            CREATE TABLE IF NOT EXISTS prepare_checkpoints (
+                run_id TEXT PRIMARY KEY,
+                input_hash TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT '{}',
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+
             CREATE TABLE IF NOT EXISTS translations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 filename TEXT NOT NULL,
@@ -3047,12 +3056,30 @@ class BookTranslator(QualityTests):
         hits = sum(1 for token in tokens if token in markers)
         return hits / len(tokens) >= cls.SOURCE_LANGUAGE_MIN_SHARE
 
-    @staticmethod
-    def _copied_passage(source: str, draft: str, language: str) -> bool:
+    @classmethod
+    def _copied_passage(cls, source: str, draft: str, language: str) -> bool:
         """Prompt the reviewer about verbatim passages even without word boundaries."""
+        language = cls._language_code(language)
         if language not in {'zh', 'ja', 'ko', 'it', 'pt', 'tr'}:
             return False
+
+        # Short matches need sentence boundaries. A sliding window this
+        # small would pick up place names and common fragments.
+        def sentences(text):
+            for part in re.split(r'[.!?。！？\n]+', unicodedata.normalize('NFC', text)):
+                words = re.findall(r'[^\W\d_]+', part)
+                if language in {'zh', 'ja', 'ko'}:
+                    if sum(cls._is_cjk(c) for c in part) < 5:
+                        continue
+                elif len(words) < 3 or all(w.istitle() or w.isupper() for w in words):
+                    continue
+                yield ' '.join(words).casefold()
+
+        if set(sentences(source)).intersection(sentences(draft)):
+            return True
+
         width = 12 if language in {'zh', 'ja', 'ko'} else 32
+
         def windows(text):
             letters = ''.join(c for c in text.casefold() if c.isalpha())
             for i in range(len(letters) - width + 1):
@@ -3473,10 +3500,13 @@ class BookTranslator(QualityTests):
         # it against the source in front of you. So the pass says so outright
         # when it can see it. It is a prompt, not a patch: the guards below
         # still decide whether the answer may be written into the text.
-        if two_languages and (
-            self._is_in_source_language(draft_translation, source_code)
-            or self._copied_passage(original_text, draft_translation, source_code)
-        ):
+        copied = two_languages and self._copied_passage(original_text, draft_translation, source_code)
+        if copied and self._comparable(original_text) != self._comparable(draft_translation):
+            violation_section = "\n\n" + prompts.render(
+                'stage2_refine/estimate', 'copied_passage',
+                source_name=source_name, target_name=target_name,
+            ) + violation_section
+        elif two_languages and (copied or self._is_in_source_language(draft_translation, source_code)):
             violation_section = "\n\n" + prompts.render(
                 'stage2_refine/estimate', 'untranslated_draft',
                 source_name=source_name, target_name=target_name,
@@ -3489,8 +3519,20 @@ class BookTranslator(QualityTests):
         raw = self._call_model(prompt, temperature=0.2)
         if raw is None:
             return [], 'The review pass returned no output — kept the draft for this chunk.'
+        proposals = self._parse_json_array(raw)
+        # Some reviewers answer [] even when shown a wholly copied draft.
+        # Ask for a translation, then pass it through the same guards and
+        # verifier as any other proposed edit. Never rewrite a mixed chunk.
+        if (copied and not proposals and original_text.strip() == draft_translation.strip()
+                and draft_translation.strip().casefold() not in {t.casefold() for t in (agreed_targets or ())}):
+            candidate = self._call_model(self._stage1_prompt_default(
+                original_text, source_name, target_name, '', 'unknown', terminology_context,
+            ), temperature=0.2)
+            if candidate and candidate.strip() not in {'[]', '{}'} and not candidate.lstrip().startswith('```'):
+                proposals.append({'type': 'untranslated', 'severity': 'major',
+                                  'span': draft_translation.strip(), 'replacement': candidate.strip()})
         return self.validate_estimate_spans(
-            self._parse_json_array(raw), draft_translation,
+            proposals, draft_translation,
             original_text if two_languages else '',
             # Normalised to the short code the function-word table is keyed by:
             # the prompt gets the display name, the guard needs 'en'.
@@ -4578,6 +4620,9 @@ def _review_chunks_payload(conn, translation_row) -> Dict:
                 'test': 'untranslated',
                 'label': 'Final text is identical to the source',
             })
+        elif (translation_row['source_lang'] != translation_row['target_lang']
+              and BookTranslator._copied_passage(source, final, translation_row['source_lang'])):
+            signals.append({'test': 'untranslated', 'label': 'Check text matching the source'})
         chunk_violations = terminology.exact_violations(source, final)
         for violation in chunk_violations:
             signals.append({
@@ -5497,7 +5542,43 @@ def prepare():
                else f"entities: {entity_model_name}, rendering: {model_name}")
         )
         translator = BookTranslator(model_name=model_name)
-        prepare_id = f"prepare-{uuid.uuid4().hex}"
+        recovery = request.form.get('recoverPrepare')
+        prepare_id = recovery or f"prepare-{uuid.uuid4().hex}"
+        # The browser retains the original upload. Bind intermediate results
+        # to its decoded contents and the settings that produced them.
+        identity = [source_lang, target_lang, model_name, entity_model_name, genre, shared]
+        digest = hashlib.sha256(json.dumps(identity).encode())
+        digest.update(text.encode())
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute("DELETE FROM prepare_checkpoints WHERE updated_at < datetime('now', '-7 days')")
+            if recovery:
+                saved = conn.execute(
+                    'SELECT input_hash, state FROM prepare_checkpoints WHERE run_id = ?', (recovery,),
+                ).fetchone()
+                if not saved:
+                    return jsonify(error='Prepare checkpoint expired. Start Prepare again.'), 404
+                if saved[0] != digest.hexdigest():
+                    return jsonify(error='Book or Prepare settings do not match the checkpoint.'), 409
+                state = json.loads(saved[1])
+            else:
+                state = {}
+                conn.execute('INSERT INTO prepare_checkpoints (run_id, input_hash) VALUES (?, ?)',
+                             (prepare_id, digest.hexdigest()))
+        with RUN_PAUSE_LOCK:
+            if prepare_id in RUN_PAUSE_EVENTS:
+                return jsonify(error='Prepare is already running.'), 409
+            gate = threading.Event()
+            gate.set()
+            RUN_PAUSE_EVENTS[prepare_id] = gate
+
+        def checkpoint(**results):
+            state.update(results)
+            with sqlite3.connect(DB_PATH) as conn:
+                conn.execute(
+                    'UPDATE prepare_checkpoints SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE run_id = ?',
+                    (json.dumps(state, ensure_ascii=False), prepare_id),
+                )
+            run_pause_checkpoint(prepare_id)
 
         def emit_prepare_stage(stage, frac, message=None, **extra):
             index = PREPARE_STAGE_ORDER.index(stage)
@@ -5513,55 +5594,58 @@ def prepare():
 
         def progress_with_pause(stage):
             def callback(frac, message=None):
-                emit_prepare_stage(stage, frac, message)
-                run_pause_checkpoint(prepare_id)
+                if stage == 'extracting' and frac == 0:
+                    emit_prepare_stage('loading', 0, message)
+                else:
+                    emit_prepare_stage(stage, frac, message)
+                # Let the final batch return so checkpoint() can persist
+                # the completed stage before blocking the worker.
+                if frac < 1:
+                    run_pause_checkpoint(prepare_id)
             return callback
 
         def run_prepare():
             try:
-                emit_prepare_stage('extracting', 0.0, 'Scanning the source for recurring names…')
-                try:
+                if 'candidates' not in state:
+                    emit_prepare_stage('loading', 0, 'Loading GLiNER for name extraction…')
                     candidates, review_queue = translator.build_glossary_candidates(
-                        text,
-                        progress_callback=progress_with_pause('extracting'),
+                        text, progress_callback=progress_with_pause('extracting'),
                     )
-                except RuntimeError as e:
-                    logger.translation_logger.error(f"Stage 0 failed: {e}")
-                    _emit_progress(prepare_id, {
-                        'progress': 0.0, 'stage': 'error', 'prepare_id': prepare_id,
-                        'error': str(e),
-                    })
-                    return
-                run_pause_checkpoint(prepare_id)
-                extracted = len(candidates)
+                    checkpoint(candidates=candidates, review_queue=review_queue, extracted=len(candidates))
+                candidates, review_queue = state['candidates'], state['review_queue']
+                extracted = state['extracted']
                 emit_prepare_stage(
                     'extracting', 1.0,
                     f"Found {extracted} candidate name(s) across {len(review_queue)} review pair(s)",
                 )
-                resolver = (
-                    translator if entity_model_name == model_name
-                    else BookTranslator(model_name=entity_model_name)
-                )
-                run_pause_checkpoint(prepare_id)
-                emit_prepare_stage('adjudicating', 0.0,
-                                   'Resolving which source forms name one entity…')
-                resolver.checkpoint = lambda: run_pause_checkpoint(prepare_id)
-                candidates, cluster_decisions = resolver.adjudicate_entity_clusters(
-                    text, source_lang, candidates, review_queue,
-                )
-                run_pause_checkpoint(prepare_id)
+                if 'cluster_decisions' not in state:
+                    resolver = (
+                        translator if entity_model_name == model_name
+                        else BookTranslator(model_name=entity_model_name)
+                    )
+                    run_pause_checkpoint(prepare_id)
+                    emit_prepare_stage('adjudicating', 0.0,
+                                       'Resolving which source forms name one entity…')
+                    resolver.checkpoint = lambda: run_pause_checkpoint(prepare_id)
+                    candidates, cluster_decisions = resolver.adjudicate_entity_clusters(
+                        text, source_lang, candidates, review_queue,
+                    )
+                    checkpoint(candidates=candidates, cluster_decisions=cluster_decisions)
+                cluster_decisions = state['cluster_decisions']
                 emit_prepare_stage(
                     'adjudicating', 1.0,
                     f"Adjudicated {len(cluster_decisions)} cluster decision(s)",
                 )
-                emit_prepare_stage('rendering', 0.0,
-                                   'Proposing target-language renderings…')
-                records = translator.propose_proper_noun_records(
-                    text, source_lang, target_lang, genre, candidates=candidates,
-                    progress_callback=progress_with_pause('rendering'),
-                    before_call=lambda: run_pause_checkpoint(prepare_id),
-                )
-                run_pause_checkpoint(prepare_id)
+                if 'records' not in state:
+                    emit_prepare_stage('rendering', 0.0,
+                                       'Proposing target-language renderings…')
+                    records = translator.propose_proper_noun_records(
+                        text, source_lang, target_lang, genre, candidates=candidates,
+                        progress_callback=progress_with_pause('rendering'),
+                        before_call=lambda: run_pause_checkpoint(prepare_id),
+                    )
+                    checkpoint(records=records)
+                records = state['records']
                 emit_prepare_stage(
                     'rendering', 1.0, f"Rendered {len(records)} glossary record(s)",
                 )
@@ -5595,6 +5679,8 @@ def prepare():
                     for record in records
                 )
                 proposed = {record['source'].casefold() for record in records}
+                with sqlite3.connect(DB_PATH) as conn:
+                    conn.execute('DELETE FROM prepare_checkpoints WHERE run_id = ?', (prepare_id,))
                 yield {
                     'progress': 100.0,
                     'stage': 'completed',
@@ -5631,7 +5717,6 @@ def prepare():
                     'error': str(e),
                 })
 
-        register_pause_event(prepare_id)
         _start_detached_job(prepare_id, run_prepare())
         return Response(
             _sse_from_progress_queue(prepare_id),

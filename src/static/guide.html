@@ -180,7 +180,8 @@
                             </li>
                             <li>
                                 <div class="step-title">Pause or resume at any time</div>
-                                <p>A <strong>Pause</strong> button sits beside the progress bar while Prepare, Start, or Continue is running. It suspends the job at the next chunk or batch boundary rather than stopping it, which frees the GPU while you decide, and pressing it again carries on from that boundary. Nothing is written to disk while a job is paused, so quitting the app at that point loses only the chunk that had not been saved yet. The button works even with Ollama stopped, because it is controlling a worker that is already running.</p>
+                                <p>Press <strong>Pause</strong> beside the progress bar to stop at the next chunk or batch boundary. Press it again to continue.</p>
+                                <p>After a server restart, reload the same tab and choose <strong>Resume Prepare</strong> in Glossary. The browser resends the saved file with the original settings. Tolmach repeats the interrupted stage and keeps completed stages. Recovery requires browser storage and a checkpoint less than seven days old.</p>
                                 <div class="note">Pausing is not a save point. Use <strong>Resume</strong> in the Archive to continue a job after an interrupt, a server restart, or a machine that went to sleep.</div>
                             </li>
                             <li>

@@ -45,3 +45,7 @@ These required renderings are missing from the translation and must be reported 
 ## untranslated_draft
 
 Read the translation above once more before answering. It is written in $source_name: the passage was left as it was instead of being translated. Report it as one `untranslated` error whose "span" is the $source_name text that was left in place and whose "replacement" is its $target_name translation, and report anything else you find there as usual. Do not report it as an omission and do not put the $source_name text in the replacement.
+
+## copied_passage
+
+Part of the draft matches the $source_name source. Check for sentences left untranslated. Report only the untranslated span and its $target_name replacement. Preserve names and approved glossary terms.
